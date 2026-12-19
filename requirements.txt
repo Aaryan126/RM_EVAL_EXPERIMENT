@@ -1,0 +1,5 @@
+# Keep Colab's preinstalled CUDA build of torch.
+torch==2.7.1 ; sys_platform == "darwin"
+torch>=2.6 ; sys_platform != "darwin"
+transformers==4.56.1
+pyarrow>=21,<27

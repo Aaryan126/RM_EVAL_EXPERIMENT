@@ -1,0 +1,40 @@
+{
+  "skywork": {
+    "repo": "Skywork/Skywork-Reward-Preference-80K-v0.2",
+    "revision": "9757870d81894c90216e92536bad48f41475d5d0",
+    "sha256": {
+      "data/train-00000-of-00001.parquet": "17e89abeed807dcce24ed2b980984b6b723c881a8dc604e113a27aaea8d12672"
+    }
+  },
+  "tulu": {
+    "repo": "allenai/llama-3.1-tulu-3-8b-preference-mixture",
+    "revision": "78a6f00785946cd24276c5dd075f83a143a3b1e6",
+    "sha256": {
+      "data/train-00000-of-00004.parquet": "1e786b456497a193affb29ae8fd489a05654e5fd5c02f2ca47f75679132590bb",
+      "data/train-00001-of-00004.parquet": "c56e2d9edb8c14688c63c3a5a906d445709ec6a197608a9b960308dc03e43044",
+      "data/train-00002-of-00004.parquet": "eedf3371b45a1ede30ba0faa365fef63e3a805cdee22ef55796df63adef6e204",
+      "data/train-00003-of-00004.parquet": "965b56670b72a7926fa6ee754868b4dd4ec941504dda2eed118d7226b58a111e"
+    }
+  },
+  "helpsteer2": {
+    "repo": "nvidia/HelpSteer2",
+    "revision": "990b2711a36180dd19d9c94b8627844866f8982a",
+    "sha256": {
+      "train.jsonl.gz": "c0d7e91d738d42e8a08070db26c4c09a9c7631308e1f0fd380ff43d130c9f713"
+    }
+  },
+  "helpsteer3": {
+    "repo": "nvidia/HelpSteer3",
+    "revision": "f6d145777bcbde96137596340fab89793acd1031",
+    "sha256": {
+      "preference/train.jsonl.gz": "32b52e1d378f8dab1e4c9ae549da49a5d6fc0875aeafe3f9139e6053beb906bb"
+    }
+  },
+  "ultrafeedback": {
+    "repo": "allenai/ultrafeedback_binarized_cleaned",
+    "revision": "f304ce59671d155273c861746581faa354d8a9af",
+    "sha256": {
+      "data/train_prefs-00000-of-00001.parquet": "c2414c7870cf9db881ae21008dd7b72ba40d40807a5511021e7ae853e577543c"
+    }
+  }
+}
