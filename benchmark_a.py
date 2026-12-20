@@ -1,4 +1,4 @@
-"""Prepare and score the locked A checkpoint. Run from the evaluation directory."""
+"""Prepare and score a locked checkpoint. Run from the evaluation directory."""
 import argparse
 import json
 import re
@@ -7,20 +7,27 @@ from pathlib import Path
 
 from prepare import ASSETS, SUBSETS, check_benchmark, digest, fetch
 
-ADAPTER = {
-    "adapter_model.safetensors": "6f2292a90591eb1c32691d1e4758dae7d8dfac5288f5c5ac4ccc7927d49ecd6b",
-    "adapter_config.json": "40551730b4446d87b3994887a2aac1651ebac3c0feeccb199377a61fcf87fd67",
+FOLDERS = {"A": Path("../runs/A"), "C1": Path("../rank64/runs/C")}
+ADAPTERS = {
+    "C1": {
+        "adapter_model.safetensors": "c397a489c6a154b2a72b93acafb1289e083a44fdc30805c3420129bc0dbdfde6",
+        "adapter_config.json": "15b0c0958ad82d4ef812011f4c708a28e7d06ff5c211be107d4d390e5478cf0f",
+    },
+    "A": {
+        "adapter_model.safetensors": "6f2292a90591eb1c32691d1e4758dae7d8dfac5288f5c5ac4ccc7927d49ecd6b",
+        "adapter_config.json": "40551730b4446d87b3994887a2aac1651ebac3c0feeccb199377a61fcf87fd67",
+    },
 }
 
 
-def verify_adapter(folder):
-    for name, expected in ADAPTER.items():
+def verify_adapter(folder, candidate="A"):
+    for name, expected in ADAPTERS[candidate].items():
         if digest(folder / name) != expected:
-            raise ValueError(f"File does not match locked A: {folder / name}")
+            raise ValueError(f"File does not match locked {candidate}: {folder / name}")
 
 
-def pack():
-    verify_adapter(Path("results/soc/comparison/A"))
+def pack(candidate):
+    verify_adapter(Path("results/soc/comparison") / FOLDERS[candidate].name, candidate)
     fetch("benchmark", True)
     check_benchmark()
     files = ["benchmark_a.py", "assets.json", "prepare.py", "smoke.py",
@@ -32,7 +39,7 @@ def pack():
             if digest(path) != expected:
                 raise ValueError(f"Checksum mismatch: {path}")
             files.append(path)
-    target = Path("outputs/soc/rb2-A.tar.gz")
+    target = Path(f"outputs/soc/rb2-{candidate}.tar.gz")
     target.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(target, "w:gz") as archive:
         for path in files:
@@ -61,11 +68,11 @@ def merge_checked(base, folder, inputs, output):
         torch.testing.assert_close(actual, expected, atol=0.001, rtol=0.001)
 
 
-def merge():
+def merge(candidate):
     from smoke import load_classifier
 
-    folder = Path("../runs/A")
-    verify_adapter(folder)
+    folder = FOLDERS[candidate]
+    verify_adapter(folder, candidate)
     fetch("benchmark", True)
     fetch("1.7B", True)
     tokenizer, base = load_classifier("1.7B", "cuda")
@@ -74,13 +81,13 @@ def merge():
          {"role": "assistant", "content": answer}], tokenize=False)
         for answer in ("4", "I think it is five.")]
     inputs = tokenizer(texts, padding=True, return_tensors="pt").to(base.device)
-    output = Path("candidate-A")
+    output = Path(f"candidate-{candidate}")
     merge_checked(base, folder, inputs, output)
     tokenizer.save_pretrained(output)
-    print("Merged A passed the reload check.")
+    print(f"Merged {candidate} passed the reload check.")
 
 
-def parse_scores(log):
+def parse_scores(log, candidate="A"):
     """Reject partial or duplicate reports before computing the macro mean."""
     scores = {}
     for name, count in SUBSETS.items():
@@ -90,22 +97,24 @@ def parse_scores(log):
             raise ValueError(f"Missing, duplicate or invalid score for {name}: {matches}")
         scores[name] = 100 * float(matches[0])
     return {"percent": scores, "mean_percent": sum(scores.values()) / len(scores),
-            "adapter_sha256": ADAPTER["adapter_model.safetensors"],
+            "adapter_sha256": ADAPTERS[candidate]["adapter_model.safetensors"],
             "revisions": {k: ASSETS[k]["revision"] for k in ("1.7B", "evaluator", "benchmark")}}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["pack", "prepare", "merge", "report"])
-    action = parser.parse_args().action
+    parser.add_argument("--candidate", choices=FOLDERS, default="A")
+    args = parser.parse_args()
+    action, candidate = args.action, args.candidate
     if action == "pack":
-        pack()
+        pack(candidate)
     elif action == "prepare":
-        verify_adapter(Path("../runs/A"))
+        verify_adapter(FOLDERS[candidate], candidate)
         fetch("benchmark", True)
         check_benchmark()
         fetch("evaluator", True)
     elif action == "merge":
-        merge()
+        merge(candidate)
     else:
-        print(json.dumps(parse_scores(Path("scores.log").read_text()), indent=2))
+        print(json.dumps(parse_scores(Path("scores.log").read_text(), candidate), indent=2))

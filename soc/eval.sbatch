@@ -10,22 +10,25 @@
 
 set -euo pipefail
 umask 077
-cd "${SLURM_SUBMIT_DIR:?Submit from rb2-A}"
+cd "${SLURM_SUBMIT_DIR:?Submit from the evaluation directory}"
+candidate=${1:-A}
 exec 9>eval.lock
 flock -n 9 || exit 1
-[[ ! -e report.json ]] || { echo 'A already scored.' >&2; exit 1; }
+[[ ! -e report.json ]] || { echo 'Report already exists.' >&2; exit 1; }
 unset HF_TOKEN
 export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 WANDB_MODE=disabled
 export OMP_NUM_THREADS=4 TOKENIZERS_PARALLELISM=false
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
-echo 'Checking the evaluator before merging A.'
-.venv-eval/bin/python vendor/reward-bench-*/scripts/run_v2.py --help >/dev/null
+echo "Starting $candidate at $(date -u)"
 python=../.venv/bin/python
-"$python" -u benchmark_a.py merge
+"$python" benchmark_a.py prepare --candidate "$candidate"
+.venv-eval/bin/python -m pip freeze > packages.txt
+.venv-eval/bin/python vendor/reward-bench-*/scripts/run_v2.py --help >/dev/null
+"$python" -u benchmark_a.py merge --candidate "$candidate"
 .venv-eval/bin/python -u vendor/reward-bench-*/scripts/run_v2.py \
-    --model candidate-A --dataset data/eval/reward-bench-2 \
+    --model "candidate-$candidate" --dataset data/eval/reward-bench-2 \
     --torch_dtype bfloat16 --attn_implementation sdpa --max_length 2048 \
     --batch_size 16 --do_not_save --disable_beaker_save | tee scores.log
-"$python" benchmark_a.py report > report.json.part
+"$python" benchmark_a.py report --candidate "$candidate" > report.json.part
 mv report.json.part report.json
 cat report.json
