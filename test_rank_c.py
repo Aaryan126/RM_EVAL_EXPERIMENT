@@ -57,3 +57,16 @@ class SeedTest(unittest.TestCase):
             self.assertTrue(torch.equal(a.score.weight, c.score.weight))
             heads.append(a.score.weight.detach().clone())
         self.assertFalse(torch.equal(*heads))
+
+
+class RankStudyTest(unittest.TestCase):
+    def test_resample_prompts_across_seeds(self):
+        from compare_ranks import summarize
+
+        a = {"x": False, "y": True}
+        c = {"y": False, "x": True}
+        _, _, interval = summarize([(a, c), (c, a), (a, a)])
+        # Every prompt has zero net wins even though individual seeds disagree.
+        self.assertEqual(interval.tolist(), [0, 0])
+        with self.assertRaisesRegex(ValueError, "identical"):
+            summarize([(a, c), (a, {"x": False})])
