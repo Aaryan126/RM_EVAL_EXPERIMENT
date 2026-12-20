@@ -14,16 +14,18 @@ if [[ ! "$login" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
     exit 2
 fi
 host="$login@aspire2a.nus.edu.sg"
+# ASPIRE 2A disabled SSH key login in June 2026.
+ssh_options=(-o ConnectTimeout=15 -o PubkeyAuthentication=no -o ForwardAgent=no)
 echo "Using NUS nVPN and Mac SSH. Enter credentials only in Terminal."
 if [[ "${1:-check}" == check ]]; then
-    ssh -o ConnectTimeout=15 "$host" 'bash -l -s' < nscc/check.sh
+    ssh "${ssh_options[@]}" "$host" 'bash -l -s' < nscc/check.sh
     exit
 fi
 archive=$(.venv/bin/python nscc/pack.py)
 digest=$(shasum -a 256 "$archive" | cut -d' ' -f1)
 folder="qwen17-${digest:0:12}"
 echo "Staging private pilot and scripts under ~/$folder. No jobs will be submitted."
-ssh -o ConnectTimeout=15 "$host" "set -eu
+ssh "${ssh_options[@]}" "$host" "set -eu
 umask 077
 mkdir -p '$folder'
 cd '$folder'
