@@ -1,4 +1,4 @@
-"""Colab CUDA entry point for the Qwen3-1.7B reward experiments."""
+"""CUDA entry point for the Qwen3-1.7B reward experiments."""
 
 import argparse
 import gc
@@ -22,7 +22,8 @@ from smoke import load_classifier
 SEED = 42
 BATCH = 32
 LR = 5e-5
-PENALTY = {"A": 0.0, "B": 0.1}
+PENALTY = {"A": 0.0, "B": 0.1, "C": 0.0, "probe": 0.1}
+RANK = {"A": 16, "B": 16, "C": 64, "probe": 16}
 LIMIT = 2048
 BUDGET = 4096
 TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
@@ -32,15 +33,15 @@ def trainable(model):
     return {name: p for name, p in model.named_parameters() if p.requires_grad}
 
 
-def attach_adapter(base):
-    """Initialize both arms identically. Keep the newly trained score layer in the export."""
+def attach_adapter(base, arm="A"):
+    """Seed the head before creating rank-dependent adapters."""
     torch.manual_seed(SEED)
     with torch.no_grad():
         base.score.weight.normal_(std=base.config.initializer_range)
     config = LoraConfig(
         task_type=TaskType.SEQ_CLS,
-        r=16,
-        lora_alpha=32,
+        r=RANK[arm],
+        lora_alpha=2 * RANK[arm],
         lora_dropout=0.05,
         target_modules=TARGETS,
         modules_to_save=["score"],
@@ -220,9 +221,22 @@ def predict(model, rows, device, dtype):
             values = values[a + b :]
 
 
-def run(arm, destination):
+def check_reference(config, reference):
+    """Only the adapter size, its initialization and trainer file may differ from A."""
+    baseline = reference["config"]
+    if baseline["arm"] != "A" or reference["updates"] != 560 or not reference["reload_verified"]:
+        raise ValueError("Expected completed experiment A")
+    for key in baseline:
+        if key not in {"arm", "initial", "trainable", "code"} and baseline[key] != config[key]:
+            raise ValueError(f"C differs from A on {key}")
+    for name in ("ranking.py", "smoke.py"):
+        if baseline["code"][name] != config["code"][name]:
+            raise ValueError(f"C differs from A on {name}")
+
+
+def run(arm, destination, reference=None):
     if not torch.cuda.is_available():
-        raise RuntimeError("Choose a free GPU runtime in Colab. CPU training is disabled.")
+        raise RuntimeError("Choose a free GPU runtime. CPU training is disabled.")
     device = "cuda"
     dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
     pilot = ROOT / "data/pilot"
@@ -231,14 +245,15 @@ def run(arm, destination):
         raise ValueError("Wrong model revision")
     torch.manual_seed(SEED)
     tokenizer, base = load_classifier("1.7B", device)
-    model = attach_adapter(base)
+    model = attach_adapter(base, arm)
     del base
     count = sum(v.numel() for v in trainable(model).values())
-    if count != 17_434_624:
+    # The 2,048 head weights stay fixed in size as the adapters scale.
+    if count != 2048 + RANK[arm] * 1_089_536:
         raise RuntimeError(f"Unexpected trainable parameter count: {count}")
     config = {
         "arm": arm,
-        "penalty": PENALTY.get(arm, 0.1),
+        "penalty": PENALTY[arm],
         "seed": SEED,
         "batch": BATCH,
         "budget": BUDGET,
@@ -256,6 +271,9 @@ def run(arm, destination):
         "transformers": transformers.__version__,
         "code": {name: digest(ROOT / name) for name in ("train_ab.py", "ranking.py", "smoke.py")},
     }
+    if arm == "C":
+        config.update(rank=RANK[arm], alpha=2 * RANK[arm])
+        check_reference(config, json.loads(reference.read_text()))
     folder = destination / arm
     folder.mkdir(parents=True, exist_ok=True)
     completion = folder / "metrics.json"
@@ -362,7 +380,10 @@ def run(arm, destination):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arm", choices=["probe", "A", "B"])
+    parser.add_argument("arm", choices=list(RANK))
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--reference", type=Path, help="A metrics.json for the C comparison")
     args = parser.parse_args()
-    run(args.arm, args.output)
+    if (args.arm == "C") != (args.reference is not None):
+        parser.error("--reference is required for C only")
+    run(args.arm, args.output, args.reference)
