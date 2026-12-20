@@ -53,16 +53,36 @@ def colab(*args, capture=False):
 
 def check_usage(status, active):
     """Refuse a balance, a charge, an unexpected assignment or an unknown CLI format."""
-    expected = [
-        "Current balance: 0.00 compute units",
-        "Usage rate: 0.00/hr",
-        f"Active assignments: {active}",
-    ]
-    if status.strip().splitlines() != expected:
-        raise RuntimeError(
-            f"Expected a free account with zero units, zero usage and {active} active sessions. "
-            "Check colab usage in Terminal."
-        )
+    fields = (
+        r"Current balance: (\d+\.\d+) compute units",
+        r"Usage rate: (\d+\.\d+)/hr",
+        r"Active assignments: (\d+)",
+    )
+    lines = [line.strip() for line in status.splitlines() if line.strip()]
+    if len(lines) != len(fields):
+        raise RuntimeError("Could not verify usage. Check colab usage in Terminal.")
+    values = []
+    for pattern, line in zip(fields, lines, strict=True):
+        match = re.fullmatch(pattern, line)
+        if not match:
+            raise RuntimeError(f"Unrecognized Colab field for {pattern.split(':')[0]}.")
+        values.append(match[1])
+    balance, rate, count = values
+    if balance != "0.00" or rate != "0.00":
+        raise RuntimeError(f"Free GPU required. Colab reported {balance} units and {rate}/hr.")
+    # A newly assigned T4 can be ready before the usage summary lists it.
+    if int(count) > active:
+        raise RuntimeError(f"Expected at most {active} active sessions. Colab reported {count}.")
+    return f"Colab reports {balance} units, {rate}/hr and {count} active sessions."
+
+
+def verify_free_account(active):
+    try:
+        summary = check_usage(colab("usage", capture=True), active)
+    except RuntimeError as error:
+        progress(str(error))
+        raise
+    progress(summary)
 
 
 def launch():
@@ -71,11 +91,11 @@ def launch():
     FOLDER.mkdir(exist_ok=True, parents=True)
     archive = FOLDER / "qwen17-ab.zip"
     partial = archive.with_suffix(".part")
-    check_usage(colab("usage", capture=True), active=0)
+    verify_free_account(active=0)
     progress(f"Requesting a standard T4 for {name}. Keep Terminal open.")
     colab("new", "-s", name, "--gpu", "T4")
     try:
-        check_usage(colab("usage", capture=True), active=1)
+        verify_free_account(active=1)
         progress("Connecting Drive for checkpoints.")
         colab("drivemount", "-s", name)
         progress("Uploading the pilot.")

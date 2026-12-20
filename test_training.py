@@ -163,6 +163,19 @@ class TrainingChecks(TestCase):
 
 
 class ColabTest(TestCase):
+    def test_usage_after_assignment(self):
+        from run_colab import check_usage
+
+        status = "Current balance: 0.00 compute units\nUsage rate: 0.00/hr\nActive assignments: "
+        for count in ("0", "1"):
+            self.assertIn(f"{count} active sessions", check_usage(status + count, 1))
+            with self.assertRaisesRegex(RuntimeError, "1.50/hr"):
+                check_usage(status.replace("0.00/hr", "1.50/hr") + count, 1)
+            with self.assertRaisesRegex(RuntimeError, "198.34 units"):
+                check_usage(status.replace("0.00 compute", "198.34 compute") + count, 1)
+        with self.assertRaisesRegex(RuntimeError, "reported 2"):
+            check_usage(status + "2", 1)
+
     def test_usage_limits(self):
         from run_colab import check_usage
 
