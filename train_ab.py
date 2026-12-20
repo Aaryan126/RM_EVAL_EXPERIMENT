@@ -1,0 +1,362 @@
+"""Colab CUDA entry point for the Qwen3-1.7B reward experiments."""
+
+import argparse
+import gc
+import hashlib
+import json
+import os
+import time
+from pathlib import Path
+from random import Random
+
+import peft
+import torch
+import transformers
+from peft import LoraConfig, PeftModel, TaskType, get_peft_model
+from torch.nn.utils.rnn import pad_sequence
+
+from prepare import ASSETS, ROOT, digest
+from ranking import metrics, objective
+from smoke import load_classifier
+
+SEED = 42
+BATCH = 32
+LR = 5e-5
+PENALTY = {"A": 0.0, "B": 0.1}
+LIMIT = 2048
+BUDGET = 4096
+TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+
+
+def trainable(model):
+    return {name: p for name, p in model.named_parameters() if p.requires_grad}
+
+
+def attach_adapter(base):
+    """Initialize both arms identically. Keep the newly trained score layer in the export."""
+    torch.manual_seed(SEED)
+    with torch.no_grad():
+        base.score.weight.normal_(std=base.config.initializer_range)
+    config = LoraConfig(
+        task_type=TaskType.SEQ_CLS,
+        r=16,
+        lora_alpha=32,
+        lora_dropout=0.05,
+        target_modules=TARGETS,
+        modules_to_save=["score"],
+        bias="none",
+    )
+    model = get_peft_model(base, config)
+    params = trainable(model)
+    if not any(".score." in k for k in params) or not any("lora_A" in k for k in params):
+        raise RuntimeError("Missing trainable reward head or adapter")
+    # GradScaler needs FP32 gradients on trainable parameters, including the head.
+    for p in params.values():
+        p.data = p.data.float()
+    model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+    return model
+
+
+def initial_hash(model):
+    result = hashlib.sha256()
+    for key, value in trainable(model).items():
+        result.update(key.encode())
+        result.update(value.detach().cpu().numpy().tobytes())
+    return result.hexdigest()
+
+
+def tokenize(path, tokenizer, expected):
+    """Keep lists intact. Refuse any change to the original chat template or data."""
+    if digest(path) != expected["sha256"]:
+        raise ValueError(f"Pilot checksum mismatch: {path}")
+    encoded = []
+    with path.open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            messages = [
+                [
+                    {"role": "user", "content": row["prompt"]},
+                    {"role": "assistant", "content": answer},
+                ]
+                for answer in row["chosen"] + row["rejected"]
+            ]
+            ids = tokenizer.apply_chat_template(
+                messages, tokenize=True, add_generation_prompt=False
+            )
+            lengths = [len(x) for x in ids]
+            if lengths != row["tokens"] or max(lengths) > LIMIT:
+                raise ValueError(f"Tokenization mismatch in {row['origin']}")
+            encoded.append(
+                {
+                    "id": row["prompt_id"],
+                    "pool": row["pool"],
+                    "counts": (len(row["chosen"]), len(row["rejected"])),
+                    "ids": [torch.tensor(x) for x in ids],
+                    "length": max(lengths),
+                }
+            )
+    if len(encoded) != expected["prompts"]:
+        raise ValueError("Unexpected split size")
+    return encoded
+
+
+def batches(rows):
+    """Shuffle optimizer batches. Sort only within each update to reduce padding."""
+    order = list(rows)
+    Random(SEED).shuffle(order)
+    return [
+        sorted(order[i : i + BATCH], key=lambda r: -r["length"])
+        for i in range(0, len(order), BATCH)
+    ]
+
+
+def microbatches(group, budget=BUDGET):
+    current = []
+    sequences = width = 0
+    for row in group:
+        count = len(row["ids"])
+        if current and (
+            (sequences + count) * max(width, row["length"]) > budget or len(current) >= 8
+        ):
+            yield current
+            current = []
+            sequences = width = 0
+        current.append(row)
+        width = max(width, row["length"])
+        sequences += count
+    if current:
+        yield current
+
+
+def forward(model, rows, device, dtype):
+    items = [x for row in rows for x in row["ids"]]
+    ids = pad_sequence(items, batch_first=True, padding_value=model.config.pad_token_id).to(device)
+    lengths = torch.tensor([len(x) for x in items], device=device)
+    mask = torch.arange(ids.shape[1], device=device)[None, :] < lengths[:, None]
+    with torch.autocast(device_type=device, dtype=dtype, enabled=device == "cuda"):
+        return model(input_ids=ids, attention_mask=mask).logits[:, 0].float()
+
+
+def update(model, group, penalty, optimizer, scaler, device, dtype):
+    """Accumulate a mean over prompts, including the short final optimizer batch."""
+    model.train()
+    for _ in range(8):
+        optimizer.zero_grad(set_to_none=True)
+        total = torch.zeros((), device=device)
+        for rows in microbatches(group):
+            scores = forward(model, rows, device, dtype)
+            loss = objective(scores, [r["counts"] for r in rows], penalty).sum() / len(group)
+            scaler.scale(loss).backward()
+            total += loss.detach()
+        scaler.unscale_(optimizer)
+        norm = torch.nn.utils.clip_grad_norm_(trainable(model).values(), 1.0)
+        if not torch.isfinite(total):
+            raise FloatingPointError("Non-finite loss")
+        if not scaler.is_enabled() and not torch.isfinite(norm):
+            raise FloatingPointError("Non-finite gradients")
+        previous = scaler.get_scale()
+        scaler.step(optimizer)
+        scaler.update()
+        if scaler.get_scale() >= previous:
+            return total.item()
+    raise FloatingPointError("Repeated FP16 overflows")
+
+
+def checkpoint(path, model, optimizer, scaler, config, step, history):
+    state = {
+        "config": config,
+        "step": step,
+        "history": history,
+        "params": {k: v.detach().cpu() for k, v in trainable(model).items()},
+        "optimizer": optimizer.state_dict(),
+        "scaler": scaler.state_dict(),
+        "cpu_rng": torch.get_rng_state(),
+        "gpu_rng": torch.cuda.get_rng_state() if next(model.parameters()).is_cuda else None,
+    }
+    temp = path.with_suffix(".partial")
+    torch.save(state, temp)
+    os.replace(temp, path)
+
+
+def restore(path, model, optimizer, scaler, config):
+    state = torch.load(path, map_location="cpu", weights_only=True)
+    if config != state["config"]:
+        raise ValueError("Different model, data or run settings. Use a new output folder.")
+    params = trainable(model)
+    if params.keys() != state["params"].keys():
+        raise ValueError("Adapter parameter mismatch")
+    with torch.no_grad():
+        for key, p in params.items():
+            p.copy_(state["params"][key])
+    optimizer.load_state_dict(state["optimizer"])
+    scaler.load_state_dict(state["scaler"])
+    torch.set_rng_state(state["cpu_rng"])
+    if state["gpu_rng"] is not None:
+        torch.cuda.set_rng_state(state["gpu_rng"])
+    return state["step"], state["history"]
+
+
+@torch.inference_mode()
+def predict(model, rows, device, dtype):
+    model.eval()
+    for group in microbatches(sorted(rows, key=lambda r: r["length"])):
+        scores = forward(model, group, device, dtype)
+        if not torch.isfinite(scores).all():
+            raise FloatingPointError("Non-finite validation rewards")
+        values = scores.tolist()
+        for row in group:
+            a, b = row["counts"]
+            yield {
+                "id": row["id"],
+                "pool": row["pool"],
+                "chosen": values[:a],
+                "rejected": values[a : a + b],
+            }
+            values = values[a + b :]
+
+
+def run(arm, destination):
+    if not torch.cuda.is_available():
+        raise RuntimeError("Choose a free GPU runtime in Colab. CPU training is disabled.")
+    device = "cuda"
+    dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+    pilot = ROOT / "data/pilot"
+    report = json.loads((pilot / "report.json").read_text())
+    if report["tokenizer_revision"] != ASSETS["1.7B"]["revision"]:
+        raise ValueError("Wrong model revision")
+    torch.manual_seed(SEED)
+    tokenizer, base = load_classifier("1.7B", device)
+    model = attach_adapter(base)
+    del base
+    count = sum(v.numel() for v in trainable(model).values())
+    if count != 17_434_624:
+        raise RuntimeError(f"Unexpected trainable parameter count: {count}")
+    config = {
+        "arm": arm,
+        "penalty": PENALTY.get(arm, 0.1),
+        "seed": SEED,
+        "batch": BATCH,
+        "budget": BUDGET,
+        "lr": LR,
+        "limit": LIMIT,
+        "epochs": 1,
+        "base": ASSETS["1.7B"]["repo"],
+        "revision": report["tokenizer_revision"],
+        "train_sha256": report["train"]["sha256"],
+        "validation_sha256": report["validation"]["sha256"],
+        "initial": initial_hash(model),
+        "dtype": str(dtype),
+        "trainable": count,
+        "peft": peft.__version__,
+        "transformers": transformers.__version__,
+        "code": {name: digest(ROOT / name) for name in ("train_ab.py", "ranking.py", "smoke.py")},
+    }
+    folder = destination / arm
+    folder.mkdir(parents=True, exist_ok=True)
+    completion = folder / "metrics.json"
+    if arm != "probe" and completion.exists():
+        if json.loads(completion.read_text())["config"] != config:
+            raise ValueError("Completed run uses different settings. Choose a new folder.")
+        print(f"Already completed {arm}")
+        return
+    print(f"{arm} | {torch.cuda.get_device_name()} | {dtype} | {count:,} trainable")
+    train = tokenize(pilot / "train.jsonl", tokenizer, report["train"])
+    optimizer = torch.optim.AdamW(trainable(model).values(), lr=LR, weight_decay=0.01)
+    scaler = torch.amp.GradScaler("cuda", enabled=dtype == torch.float16, init_scale=128)
+    path = folder / "resume.pt"
+    if arm == "probe":
+        longest = max(train, key=lambda r: r["length"])
+        tied = next(r for r in train if r["pool"] == "ties")
+        start = time.monotonic()
+        loss = update(model, [longest, tied], 0.1, optimizer, scaler, device, dtype)
+        checkpoint(path, model, optimizer, scaler, config, 1, [loss])
+        expected = initial_hash(model)
+        if expected == config["initial"]:
+            raise RuntimeError("Probe did not update the model")
+        with torch.no_grad():
+            next(iter(trainable(model).values())).zero_()
+        restore(path, model, optimizer, scaler, config)
+        if initial_hash(model) != expected:
+            raise ValueError("Probe checkpoint round-trip failed")
+        path.unlink()
+        print(
+            f"Probe passed | longest {longest['length']} tokens | loss {loss:.4f} | "
+            f"peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB | "
+            f"{time.monotonic() - start:.1f}s including checkpoint"
+        )
+        return
+
+    groups = batches(train)
+    step, history = restore(path, model, optimizer, scaler, config) if path.exists() else (0, [])
+    print(f"Starting {arm} at update {step}/{len(groups)}")
+    started = time.monotonic()
+    tokens = 0
+    for index in range(step, len(groups)):
+        # Fix dropout per update so restarting or probing cannot shift the comparison.
+        torch.manual_seed(SEED + index)
+        group = groups[index]
+        loss = update(model, group, config["penalty"], optimizer, scaler, device, dtype)
+        history.append(loss)
+        tokens += sum(len(t) for row in group for t in row["ids"])
+        done = index + 1
+        if done % 10 == 0 or done == 1 or done == len(groups):
+            rate = tokens / (time.monotonic() - started)
+            print(
+                f"{arm} {done}/{len(groups)} | loss {loss:.4f} | {rate:.0f} tokens/s | "
+                f"peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB",
+                flush=True,
+            )
+        if done % 25 == 0 or done == len(groups):
+            checkpoint(path, model, optimizer, scaler, config, done, history)
+    if initial_hash(model) == config["initial"]:
+        raise RuntimeError("No parameter updates")
+    validation = tokenize(pilot / "validation.jsonl", tokenizer, report["validation"])
+    sample = validation[:6]
+    before = list(predict(model, sample, device, dtype))
+    model.peft_config["default"].base_model_name_or_path = config["base"]
+    model.peft_config["default"].revision = config["revision"]
+    model.save_pretrained(folder, safe_serialization=True, save_embedding_layers=False)
+    del model, optimizer, scaler, groups, train
+    gc.collect()
+    torch.cuda.empty_cache()
+    _, base = load_classifier("1.7B", device)
+    model = PeftModel.from_pretrained(base, folder, is_trainable=False)
+    after = list(predict(model, sample, device, dtype))
+    for old, new in zip(before, after, strict=True):
+        torch.testing.assert_close(
+            torch.tensor(old["chosen"] + old["rejected"]),
+            torch.tensor(new["chosen"] + new["rejected"]),
+            rtol=1e-3,
+            atol=1e-3,
+        )
+    predictions = list(predict(model, validation, device, dtype))
+    results = metrics(predictions)
+    payload = folder / "scores.jsonl"
+    payload.write_text("".join(json.dumps(r) + "\n" for r in predictions))
+    (folder / "loss.json").write_text(json.dumps(history))
+    hashes = {
+        f: digest(folder / f)
+        for f in ("adapter_model.safetensors", "adapter_config.json", "scores.jsonl", "loss.json")
+    }
+    info = {
+        "config": config,
+        "metrics": results,
+        "files": hashes,
+        "updates": len(history),
+        "gpu": torch.cuda.get_device_name(),
+        "torch": str(torch.__version__),
+        "peak_gib": torch.cuda.max_memory_allocated() / 2**30,
+        "reload_verified": True,
+    }
+    temp = folder / "metrics.partial"
+    temp.write_text(json.dumps(info, indent=2))
+    os.replace(temp, completion)
+    print(json.dumps(results, indent=2))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("arm", choices=["probe", "A", "B"])
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    run(args.arm, args.output)

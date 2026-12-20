@@ -12,6 +12,8 @@ checkpoints/
 results/
 outputs/
 *.part
+*.partial
+*.zip
 .venv-eval/
 
 # Local project notes, data and generated files
