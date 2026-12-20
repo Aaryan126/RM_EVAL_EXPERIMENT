@@ -15,8 +15,8 @@ from build_training_notebook import INPUTS
 FILES = [*INPUTS, "nscc/setup.sh", "nscc/run.pbs"]
 
 
-def pack(root=ROOT):
-    output = root / "outputs/nscc/qwen17.tar.gz"
+def pack(root=ROOT, *, files=FILES, target="nscc"):
+    output = root / "outputs" / target / "qwen17.tar.gz"
     output.parent.mkdir(parents=True, exist_ok=True)
     report = json.loads((root / "data/pilot/report.json").read_text())
     temp = output.with_suffix(".part")
@@ -24,7 +24,7 @@ def pack(root=ROOT):
         gzip.GzipFile(str(temp), "wb", mtime=0) as stream,
         tarfile.open(fileobj=stream, mode="w") as archive,
     ):
-        for name in FILES:
+        for name in files:
             path = root / name
             if not path.is_file() or path.is_symlink():
                 raise ValueError(f"Expected a regular file at {name}")
