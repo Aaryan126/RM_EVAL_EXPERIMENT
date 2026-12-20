@@ -132,7 +132,7 @@ Run a disposable update on the longest training prompt and a Ties group. Check t
             "markdown",
             f"""## {arm} · {title}
 
-One epoch takes 560 optimizer updates. Every 25 updates the checkpoint is replaced. If disconnected, reconnect to a free T4 and run all cells. Completed runs are skipped. Validation runs on the reloaded adapter.""",
+One epoch takes 560 optimizer updates. The first save is at update 1. Later saves replace it every 25 updates and at the end. If disconnected, reconnect to a free T4 and run all cells. Completed runs are skipped. Validation runs on the reloaded adapter.""",
         )
         add("code", f'train("{arm}")')
     add(

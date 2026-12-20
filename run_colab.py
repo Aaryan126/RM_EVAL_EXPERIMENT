@@ -33,7 +33,8 @@ def colab(*args, capture=False):
         ) as job:
             for line in job.stdout:
                 if re.match(
-                    r"^(Probe passed|Already completed|Starting [AB] |[AB] [0-9]+/|[AB] \|)", line
+                    r"^(Probe passed|Already completed|Starting [AB] |[AB] [0-9]+/|[AB] \||[AB] checkpoint saved)",
+                    line,
                 ):
                     progress(line.strip())
                 else:

@@ -20,6 +20,7 @@ from train_ab import (
     microbatches,
     predict,
     restore,
+    should_save,
     trainable,
     update,
 )
@@ -57,6 +58,10 @@ def toy_rows():
 
 
 class TrainingChecks(TestCase):
+    def test_first_update_is_recoverable(self):
+        saves = [step for step in range(1, 561) if should_save(step, 560)]
+        self.assertEqual(saves, [1, *range(25, 561, 25), 560])
+
     def test_prompt_weight_and_penalty(self):
         scores = torch.tensor([3.0, 1.0, 1.0, 2.0, 3.0, 0.0, -1.0, -2.0], requires_grad=True)
         counts = [(1, 1), (3, 3)]

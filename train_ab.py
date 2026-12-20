@@ -178,6 +178,11 @@ def checkpoint(path, model, optimizer, scaler, config, step, history):
     os.replace(temp, path)
 
 
+def should_save(step, total):
+    """Make the first update recoverable even on a short free session."""
+    return step == 1 or step % 25 == 0 or step == total
+
+
 def restore(path, model, optimizer, scaler, config):
     state = torch.load(path, map_location="cpu", weights_only=True)
     if config != state["config"]:
@@ -306,8 +311,9 @@ def run(arm, destination):
                 f"peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB",
                 flush=True,
             )
-        if done % 25 == 0 or done == len(groups):
+        if should_save(done, len(groups)):
             checkpoint(path, model, optimizer, scaler, config, done, history)
+            print(f"{arm} checkpoint saved at update {done}/{len(groups)}", flush=True)
     if initial_hash(model) == config["initial"]:
         raise RuntimeError("No parameter updates")
     validation = tokenize(pilot / "validation.jsonl", tokenizer, report["validation"])
