@@ -104,7 +104,13 @@ Keep Colab's GPU build of PyTorch. Fetch only the pinned Qwen3-1.7B files. The f
     add(
         "code",
         """def run(*args):
-    subprocess.run(args, cwd=work, check=True)
+    # Colab CLI forwards notebook output. A child process can otherwise print only to the VM.
+    with subprocess.Popen(args, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          text=True, errors="replace") as job:
+        for line in job.stdout:
+            print(line, end="", flush=True)
+        if job.wait():
+            raise subprocess.CalledProcessError(job.returncode, args)
 
 python = str(work / ".env-ab/bin/python")
 run(sys.executable, "-m", "venv", "--without-pip", "--system-site-packages", ".env-ab")
