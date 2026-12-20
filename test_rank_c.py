@@ -41,3 +41,19 @@ class ComparisonTest(unittest.TestCase):
         self.assertIn("1/2 | 2/2 | +50.00 | 0 | 1", result)
         with self.assertRaisesRegex(ValueError, "unmatched"):
             paired({"a": True}, {"b": True})
+
+
+class SeedTest(unittest.TestCase):
+    def test_seed_controls_order_and_head(self):
+        from train_ab import batches
+
+        rows = [{"length": 1, "id": i} for i in range(64)]
+        self.assertEqual(batches(rows), batches(rows, 42))
+        self.assertNotEqual(batches(rows, 43), batches(rows, 44))
+        heads = []
+        for seed in (43, 44):
+            a = attach_adapter(toy_base(), "A", seed)
+            c = attach_adapter(toy_base(), "C", seed)
+            self.assertTrue(torch.equal(a.score.weight, c.score.weight))
+            heads.append(a.score.weight.detach().clone())
+        self.assertFalse(torch.equal(*heads))

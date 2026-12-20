@@ -33,9 +33,9 @@ def trainable(model):
     return {name: p for name, p in model.named_parameters() if p.requires_grad}
 
 
-def attach_adapter(base, arm="A"):
+def attach_adapter(base, arm="A", seed=SEED):
     """Seed the head before creating rank-dependent adapters."""
-    torch.manual_seed(SEED)
+    torch.manual_seed(seed)
     with torch.no_grad():
         base.score.weight.normal_(std=base.config.initializer_range)
     config = LoraConfig(
@@ -101,10 +101,10 @@ def tokenize(path, tokenizer, expected):
     return encoded
 
 
-def batches(rows):
+def batches(rows, seed=SEED):
     """Shuffle optimizer batches. Sort only within each update to reduce padding."""
     order = list(rows)
-    Random(SEED).shuffle(order)
+    Random(seed).shuffle(order)
     return [
         sorted(order[i : i + BATCH], key=lambda r: -r["length"])
         for i in range(0, len(order), BATCH)
@@ -234,7 +234,7 @@ def check_reference(config, reference):
             raise ValueError(f"C differs from A on {name}")
 
 
-def run(arm, destination, reference=None):
+def run(arm, destination, reference=None, seed=SEED):
     if not torch.cuda.is_available():
         raise RuntimeError("Choose a free GPU runtime. CPU training is disabled.")
     device = "cuda"
@@ -243,9 +243,9 @@ def run(arm, destination, reference=None):
     report = json.loads((pilot / "report.json").read_text())
     if report["tokenizer_revision"] != ASSETS["1.7B"]["revision"]:
         raise ValueError("Wrong model revision")
-    torch.manual_seed(SEED)
+    torch.manual_seed(seed)
     tokenizer, base = load_classifier("1.7B", device)
-    model = attach_adapter(base, arm)
+    model = attach_adapter(base, arm, seed)
     del base
     count = sum(v.numel() for v in trainable(model).values())
     # The 2,048 head weights stay fixed in size as the adapters scale.
@@ -254,7 +254,7 @@ def run(arm, destination, reference=None):
     config = {
         "arm": arm,
         "penalty": PENALTY[arm],
-        "seed": SEED,
+        "seed": seed,
         "batch": BATCH,
         "budget": BUDGET,
         "lr": LR,
@@ -309,14 +309,14 @@ def run(arm, destination, reference=None):
         )
         return
 
-    groups = batches(train)
+    groups = batches(train, seed)
     step, history = restore(path, model, optimizer, scaler, config) if path.exists() else (0, [])
     print(f"Starting {arm} at update {step}/{len(groups)}")
     started = time.monotonic()
     tokens = 0
     for index in range(step, len(groups)):
         # Fix dropout per update so restarting or probing cannot shift the comparison.
-        torch.manual_seed(SEED + index)
+        torch.manual_seed(seed + index)
         group = groups[index]
         loss = update(model, group, config["penalty"], optimizer, scaler, device, dtype)
         history.append(loss)
@@ -382,8 +382,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arm", choices=list(RANK))
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--seed", type=int, default=SEED, choices=[42, 43, 44])
     parser.add_argument("--reference", type=Path, help="A metrics.json for the C comparison")
     args = parser.parse_args()
     if (args.arm == "C") != (args.reference is not None):
         parser.error("--reference is required for C only")
-    run(args.arm, args.output, args.reference)
+    run(args.arm, args.output, args.reference, args.seed)
