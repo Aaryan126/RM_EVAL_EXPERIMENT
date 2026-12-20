@@ -1,0 +1,39 @@
+#!/bin/bash
+# Run from the project directory or double-click in Finder.
+set -euo pipefail
+cd "$(dirname "$0")"
+umask 077
+case "${1:-check}" in
+    pack) exec .venv/bin/python nscc/pack.py ;;
+    check|stage) ;;
+    *) echo "Usage: ./NSCC.command [check|pack|stage]" >&2; exit 2 ;;
+esac
+read -r -p 'NSCC login ID from user.nscc.sg (without the domain): ' login
+if [[ ! "$login" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+    echo 'Use the assigned NSCC ID only.' >&2
+    exit 2
+fi
+host="$login@aspire2a.nus.edu.sg"
+echo "Using NUS nVPN and Mac SSH. Enter credentials only in Terminal."
+if [[ "${1:-check}" == check ]]; then
+    ssh -o ConnectTimeout=15 "$host" 'bash -l -s' < nscc/check.sh
+    exit
+fi
+archive=$(.venv/bin/python nscc/pack.py)
+digest=$(shasum -a 256 "$archive" | cut -d' ' -f1)
+folder="qwen17-${digest:0:12}"
+echo "Staging private pilot and scripts under ~/$folder. No jobs will be submitted."
+ssh -o ConnectTimeout=15 "$host" "set -eu
+umask 077
+mkdir -p '$folder'
+cd '$folder'
+chmod 700 .
+tmp=\$(mktemp -d .upload.XXXXXXXX)
+trap 'rm -rf \"\$tmp\"' EXIT
+cat > \"\$tmp/input.tar.gz\"
+echo '$digest  '\"\$tmp/input.tar.gz\" | sha256sum -c -
+if test -e project; then echo 'Already staged. Existing project kept.'; exit 0; fi
+mkdir \"\$tmp/project\"
+tar -xzf \"\$tmp/input.tar.gz\" -C \"\$tmp/project\"
+mv \"\$tmp/project\" project
+echo 'Ready in ~/$folder/project'" < "$archive"

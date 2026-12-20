@@ -1,0 +1,27 @@
+#!/bin/bash
+#PBS -N qwen17
+#PBS -q normal
+#PBS -l select=1:ngpus=1
+#PBS -l walltime=00:30:00
+#PBS -j oe
+#PBS -m ae
+
+set -euo pipefail
+umask 077
+cd "${PBS_O_WORKDIR:?Run this through PBS from the staged project}"
+job="${PBS_JOBID:?Missing PBS job ID}"
+arm="${ARM:-probe}"
+case "$arm" in
+    probe|A|B) ;;
+    *) echo "Expected ARM=probe, A or B" >&2; exit 2 ;;
+esac
+python="$PWD/.env-nscc/bin/python"
+mkdir -p runs
+exec > >(tee -a "runs/$arm-$job.log") 2>&1
+echo "Starting $arm at $(date -u)"
+nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
+export OMP_NUM_THREADS=4 TOKENIZERS_PARALLELISM=false
+"$python" -c "from prepare import fetch; fetch('1.7B', True)"
+# Prevent concurrent jobs from writing the same checkpoint.
+flock -n "runs/$arm.lock" "$python" -u train_ab.py "$arm" --output "$PWD/runs"
+echo "Finished $arm at $(date -u)"
