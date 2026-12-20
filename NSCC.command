@@ -5,8 +5,8 @@ cd "$(dirname "$0")"
 umask 077
 case "${1:-check}" in
     pack) exec .venv/bin/python nscc/pack.py ;;
-    check|stage) ;;
-    *) echo "Usage: ./NSCC.command [check|pack|stage]" >&2; exit 2 ;;
+    check|login|stage) ;;
+    *) echo "Usage: ./NSCC.command [check|login|pack|stage]" >&2; exit 2 ;;
 esac
 read -r -p 'NSCC login ID from user.nscc.sg (without the domain): ' login
 if [[ ! "$login" =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
@@ -17,6 +17,9 @@ host="$login@aspire2a.nus.edu.sg"
 # ASPIRE 2A disabled SSH key login in June 2026.
 ssh_options=(-o ConnectTimeout=15 -o PubkeyAuthentication=no -o ForwardAgent=no)
 echo "Using NUS nVPN and Mac SSH. Enter credentials only in Terminal."
+if [[ "${1:-check}" == login ]]; then
+    exec ssh "${ssh_options[@]}" -o NumberOfPasswordPrompts=1 -t "$host"
+fi
 if [[ "${1:-check}" == check ]]; then
     ssh "${ssh_options[@]}" "$host" 'bash -l -s' < nscc/check.sh
     exit
