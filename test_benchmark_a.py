@@ -40,3 +40,24 @@ class BenchmarkTests(unittest.TestCase):
         for bad in (partial, full + "\n" + full, full.replace("0.8", "nan")):
             with self.assertRaises(ValueError):
                 parse_scores(bad)
+
+
+class ScoreChecks(unittest.TestCase):
+    def test_pipeline(self):
+        from checked_eval import checked_pipeline, verify_groups
+
+        class Fake:
+            def __call__(self, samples, **kwargs):
+                return samples
+
+        raw = []
+        pipe = checked_pipeline(Fake, raw)()
+        scores = torch.tensor([[0.5], [-1.25]], dtype=torch.bfloat16)
+        self.assertIs(pipe(scores), scores)
+        verify_groups([{"scores": [[0.5], [-1.25]]}], raw)
+        for bad in (float("nan"), float("inf")):
+            with self.assertRaisesRegex(ValueError, "logit at completion 2"):
+                pipe(torch.tensor([[bad]]))
+        for group in ([[None], [-1.25]], [None], [[0.5]], [[-1.25], [0.5]]):
+            with self.assertRaises(ValueError):
+                verify_groups([{"scores": group}], raw)

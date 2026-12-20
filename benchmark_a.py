@@ -30,7 +30,7 @@ def pack(candidate):
     verify_adapter(Path("results/soc/comparison") / FOLDERS[candidate].name, candidate)
     fetch("benchmark", True)
     check_benchmark()
-    files = ["benchmark_a.py", "assets.json", "prepare.py", "smoke.py",
+    files = ["benchmark_a.py", "checked_eval.py", "assets.json", "prepare.py", "smoke.py",
              "soc/setup_eval.sh", "soc/eval.sbatch"]
     for key in ("benchmark", "evaluator"):
         spec = ASSETS[key]
