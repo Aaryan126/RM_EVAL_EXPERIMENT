@@ -18,6 +18,8 @@ unset HF_TOKEN
 export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 WANDB_MODE=disabled
 export OMP_NUM_THREADS=4 TOKENIZERS_PARALLELISM=false
 nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv
+echo 'Checking the evaluator before merging A.'
+.venv-eval/bin/python vendor/reward-bench-*/scripts/run_v2.py --help >/dev/null
 python=../.venv/bin/python
 "$python" -u benchmark_a.py merge
 .venv-eval/bin/python -u vendor/reward-bench-*/scripts/run_v2.py \

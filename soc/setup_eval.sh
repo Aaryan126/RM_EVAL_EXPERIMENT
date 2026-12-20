@@ -12,6 +12,5 @@ python=.venv-eval/bin/python
 "$python" -m pip install ./vendor/reward-bench-*/
 "$python" -m pip check
 "$python" -m pip freeze > packages.txt
-unset HF_TOKEN
-HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 "$python" vendor/reward-bench-*/scripts/run_v2.py --help >/dev/null
-echo 'Ready for sbatch.'
+# Even --help imports CUDA libraries. Check the evaluator on the compute node.
+echo 'Packages installed. Ready for sbatch.'
