@@ -30,7 +30,7 @@ def read_arm(archive, arm, expected, hashes):
     files = {f: archive.read(f"{arm}/{f}") for f in FILES}
     report = json.loads(files["metrics.json"])
     config = report["config"].copy()
-    if config.pop("arm") != arm or config.pop("penalty") != {"A": 0, "B": 0.1}[arm]:
+    if config.pop("arm") != arm or config.pop("penalty") != {"A": 0, "B": 0.1, "C": 0}[arm]:
         raise ValueError(f"{arm}: wrong arm or loss")
     if not report["reload_verified"] or report["updates"] != 560:
         raise ValueError(f"{arm}: training or reload check incomplete")

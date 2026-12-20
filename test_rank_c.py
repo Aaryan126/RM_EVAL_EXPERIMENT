@@ -31,3 +31,13 @@ class RankTest(unittest.TestCase):
         check_reference(dict(config, arm="C"), reference)
         with self.assertRaisesRegex(ValueError, "seed"):
             check_reference(dict(config, arm="C", seed=43), reference)
+
+
+class ComparisonTest(unittest.TestCase):
+    def test_paired_prompts(self):
+        from compare_ac import paired
+
+        result = paired({"a": False, "b": True}, {"b": True, "a": True})
+        self.assertIn("1/2 | 2/2 | +50.00 | 0 | 1", result)
+        with self.assertRaisesRegex(ValueError, "unmatched"):
+            paired({"a": True}, {"b": True})
