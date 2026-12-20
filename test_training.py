@@ -163,6 +163,17 @@ class TrainingChecks(TestCase):
 
 
 class ColabTest(TestCase):
+    def test_free_t4_reports_a_rate_only_after_launch(self):
+        from run_colab import check_usage
+
+        live = "Current balance: 0.00 compute units\nUsage rate: 1.32/hr\nActive assignments: 1"
+        self.assertIn("1.32/hr", check_usage(live, 1))
+        with self.assertRaises(RuntimeError):
+            check_usage(live[:-1] + "0", 0)
+        for amount in ("0.01", "198.34"):
+            with self.assertRaises(RuntimeError):
+                check_usage(live.replace("0.00", amount), 1)
+
     def test_usage_after_assignment(self):
         from run_colab import check_usage
 
@@ -247,7 +258,8 @@ class ColabTest(TestCase):
                 nonlocal active
                 if command == "usage":
                     return (
-                        "Current balance: 0.00 compute units\nUsage rate: 0.00/hr\n"
+                        "Current balance: 0.00 compute units\n"
+                        f"Usage rate: {'1.32' if active else '0.00'}/hr\n"
                         f"Active assignments: {int(active)}"
                     )
                 if command == "new":

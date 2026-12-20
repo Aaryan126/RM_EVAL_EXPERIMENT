@@ -52,7 +52,7 @@ def colab(*args, capture=False):
 
 
 def check_usage(status, active):
-    """Refuse a balance, a charge, an unexpected assignment or an unknown CLI format."""
+    """Require a free account before and after requesting the standard T4."""
     fields = (
         r"Current balance: (\d+\.\d+) compute units",
         r"Usage rate: (\d+\.\d+)/hr",
@@ -68,7 +68,10 @@ def check_usage(status, active):
             raise RuntimeError(f"Unrecognized Colab field for {pattern.split(':')[0]}.")
         values.append(match[1])
     balance, rate, count = values
-    if balance != "0.00" or rate != "0.00":
+    # Colab reports the T4's unit rate even on a zero-balance free account.
+    # https://research.google.com/colaboratory/faq.html#resource-limits
+    allowed_rates = {"0.00", "1.32"} if active else {"0.00"}
+    if balance != "0.00" or rate not in allowed_rates:
         raise RuntimeError(f"Free GPU required. Colab reported {balance} units and {rate}/hr.")
     # A newly assigned T4 can be ready before the usage summary lists it.
     if int(count) > active:
