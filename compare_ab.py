@@ -30,9 +30,11 @@ def read_arm(archive, arm, expected, hashes, prefix=""):
     files = {f: archive.read(f"{prefix}{arm}/{f}") for f in FILES}
     report = json.loads(files["metrics.json"])
     config = report["config"].copy()
-    if config.pop("arm") != arm or config.pop("penalty") != {"A": 0, "B": 0.1, "C": 0, "D": 0, "E": 0, "F": 0, "G": 0}[arm]:
+    penalty = 0.1 if arm == "B" else 0.0
+    if arm not in tuple("ABCDEFGHI") or config.pop("arm") != arm or config.pop("penalty") != penalty:
         raise ValueError(f"{arm}: wrong arm or loss")
-    if not report["reload_verified"] or report["updates"] != 560:
+    updates = 579 if arm in ("H", "I") else 560
+    if not report["reload_verified"] or report["updates"] != updates:
         raise ValueError(f"{arm}: training or reload check incomplete")
     for name in FILES[1:]:
         if hashlib.sha256(files[name]).hexdigest() != report["files"][name]:
