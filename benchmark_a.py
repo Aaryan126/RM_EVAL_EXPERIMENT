@@ -1,14 +1,21 @@
 """Prepare and score a locked checkpoint. Run from the evaluation directory."""
 import argparse
+import hashlib
 import json
 import re
 import tarfile
 from pathlib import Path
+from zipfile import ZipFile
 
 from prepare import ASSETS, SUBSETS, check_benchmark, digest, fetch
 
-FOLDERS = {"A": Path("../runs/A"), "C1": Path("../rank64/runs/C")}
+FOLDERS = {"A": Path("../runs/A"), "C1": Path("../rank64/runs/C"),
+           "F1": Path("../phase2/runs/F")}
 ADAPTERS = {
+    "F1": {
+        "adapter_model.safetensors": "f50b474e13ae0eed356c0eed24d9dfaaaa122291dd33c8dca7b9d24e5c3a531a",
+        "adapter_config.json": "f106c570c7bcad043b720876aa2019813b5f5a90ebec02487ee037c816fa3c44",
+    },
     "C1": {
         "adapter_model.safetensors": "c397a489c6a154b2a72b93acafb1289e083a44fdc30805c3420129bc0dbdfde6",
         "adapter_config.json": "15b0c0958ad82d4ef812011f4c708a28e7d06ff5c211be107d4d390e5478cf0f",
@@ -27,7 +34,15 @@ def verify_adapter(folder, candidate="A"):
 
 
 def pack(candidate):
-    verify_adapter(Path("results/soc/comparison") / FOLDERS[candidate].name, candidate)
+    if candidate == "F1":
+        # F stays in its original export on the Mac. The cluster already has the adapter.
+        with ZipFile("results/soc/phase2-FG.zip") as archive:
+            for name, expected in ADAPTERS[candidate].items():
+                with archive.open(f"F/{name}") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+                        raise ValueError(f"File does not match locked F1: F/{name}")
+    else:
+        verify_adapter(Path("results/soc/comparison") / FOLDERS[candidate].name, candidate)
     fetch("benchmark", True)
     check_benchmark()
     files = ["benchmark_a.py", "checked_eval.py", "assets.json", "prepare.py", "smoke.py",

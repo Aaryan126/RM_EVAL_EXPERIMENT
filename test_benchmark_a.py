@@ -14,6 +14,7 @@ class BenchmarkTests(unittest.TestCase):
     def test_merge(self):
         self.check_merge("A")
         self.check_merge("C")
+        self.check_merge("F")
 
     def check_merge(self, arm):
         with tempfile.TemporaryDirectory() as tmp:
@@ -28,6 +29,8 @@ class BenchmarkTests(unittest.TestCase):
                 verify_adapter(folder)
             with self.assertRaisesRegex(ValueError, "locked C1"):
                 verify_adapter(folder, "C1")
+            with self.assertRaisesRegex(ValueError, "locked F1"):
+                verify_adapter(folder, "F1")
             inputs = {"input_ids": torch.tensor([[3, 4], [7, 8]])}
             merge_checked(toy_base(), folder, inputs, folder / "merged")
 
@@ -37,6 +40,7 @@ class BenchmarkTests(unittest.TestCase):
         full = partial + "\nTies: Overall score 0.8"
         self.assertAlmostEqual(parse_scores(full)["mean_percent"], 55)
         self.assertEqual(parse_scores(full, "C1")["adapter_sha256"], ADAPTERS["C1"]["adapter_model.safetensors"])
+        self.assertEqual(parse_scores(full, "F1")["adapter_sha256"], ADAPTERS["F1"]["adapter_model.safetensors"])
         for bad in (partial, full + "\n" + full, full.replace("0.8", "nan")):
             with self.assertRaises(ValueError):
                 parse_scores(bad)
