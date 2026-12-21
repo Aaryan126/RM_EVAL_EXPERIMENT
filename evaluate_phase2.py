@@ -1,9 +1,8 @@
-"""Evaluate a completed pair and its original seed-42 control on the same GPU."""
+"""Evaluate a completed pair and its original matched control on the same GPU."""
 
 import argparse
 import gc
 import json
-from pathlib import Path
 from zipfile import ZipFile
 
 import numpy as np
@@ -20,7 +19,7 @@ from train_ab import CONSISTENCY, PHASE2, predict
 DATA = ROOT / "data/phase2"
 
 
-def suites():
+def suites(seed=42):
     report = json.loads((DATA / "report.json").read_text())
     cases, meta = phase1.read_cases()
     holdout = DATA / "holdout.jsonl"
@@ -31,12 +30,12 @@ def suites():
     ):
         raise ValueError("Validation suite mismatch")
     fresh = list(map(json.loads, holdout.read_text().splitlines()))
-    return report, cases, ties.read_suite(), fresh, meta["adapters"]["42-A"]
+    return report, cases, ties.read_suite(), fresh, meta["adapters"][f"{seed}-A"]
 
 
-def check_config(config, arm, report):
+def check_config(config, arm, report, seed=42):
     expected = {
-        "seed": 42,
+        "seed": seed,
         "train_sha256": report[PHASE2[arm]]["sha256"],
         "validation_sha256": report["validation"]["sha256"],
         "rank": 16,
@@ -70,20 +69,27 @@ def validate(data, arm, adapter, report):
             raise ValueError(f"{arm}: invalid scores in {field}")
 
 
-def evaluate(pair):
-    report, cases, groups, fresh, baseline = suites()
+def evaluate(pair, seed=42):
+    if (pair, seed) not in {("DE", 42), ("FG", 42), ("F", 43), ("F", 44)}:
+        raise ValueError("Unexpected experiment and seed")
+    report, cases, groups, fresh, baseline = suites(seed)
+    runs = ROOT / "runs"
+    output = f"phase2-{pair}"
+    if pair == "F":
+        runs = runs / str(seed)
+        output = f"repeat-F-{seed}"
     tokenizer, base = load_classifier("1.7B", "cuda")
     rows = phase1.encode(cases, tokenizer)
     tie_rows = ties.encode(groups, tokenizer)
     fresh_rows = phase1.encode(fresh, tokenizer)
-    temp = ROOT / f"phase2-{pair}.zip.part"
+    temp = ROOT / f"{output}.zip.part"
     with ZipFile(temp, "w") as archive:
         for arm in "A" + pair:
-            folder = Path("../runs/A") if arm == "A" else ROOT / "runs" / arm
+            folder = ROOT / ties.RUNS[f"{seed}-A"] if arm == "A" else runs / arm
             adapter = baseline
             if arm != "A":
                 info = json.loads((folder / "metrics.json").read_text())
-                check_config(info["config"], arm, report)
+                check_config(info["config"], arm, report, seed)
                 if (
                     info["config"]["arm"] != arm
                     or info["updates"] != 560
@@ -120,5 +126,7 @@ def evaluate(pair):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("pair", choices=["DE", "FG"])
-    evaluate(parser.parse_args().pair)
+    parser.add_argument("pair", choices=["DE", "FG", "F"])
+    parser.add_argument("--seed", type=int, default=42)
+    args = parser.parse_args()
+    evaluate(args.pair, args.seed)
