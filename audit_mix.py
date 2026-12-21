@@ -58,9 +58,9 @@ def human_pairs(source):
                 }
 
 
-def human_pool(source, screen, benchmark):
+def screened_pairs(source, screen, benchmark, counts):
+    """Yield unused encoded pairs and record filter counts in the caller’s counter."""
     seen = SimilarPrompts()
-    counts = Counter()
     candidates = []
     for row in human_pairs(source):
         counts["rating contrast"] += 1
@@ -90,7 +90,7 @@ def human_pool(source, screen, benchmark):
                 continue
             counts["eligible"] += 1
             counts["longer" if a > b else "shorter" if a < b else "equal"] += 1
-    print(source, "preliminary", counts)
+            yield row
 
 
 def transfer():
@@ -157,7 +157,10 @@ def main():
     transfer()
     screen, benchmark = Benchmark(prompts), load_benchmark()
     for source in ("helpsteer2", "helpsteer3"):
-        human_pool(source, screen, benchmark)
+        counts = Counter()
+        for _ in screened_pairs(source, screen, benchmark, counts):
+            pass
+        print(source, "preliminary", counts)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@
   },
   "helpsteer2": {
     "repo": "nvidia/HelpSteer2",
+    "validation_only": {"preference/preference.jsonl.gz": "a5cd48600fb7a330cf0ccc8f59051e24e8f236907c379f42eff1ba18da55204b"},
     "revision": "990b2711a36180dd19d9c94b8627844866f8982a",
     "sha256": {
       "train.jsonl.gz": "c0d7e91d738d42e8a08070db26c4c09a9c7631308e1f0fd380ff43d130c9f713"
