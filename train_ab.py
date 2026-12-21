@@ -24,6 +24,10 @@ BATCH = 32
 LR = 5e-5
 PENALTY = {"A": 0.0, "B": 0.1, "C": 0.0, "probe": 0.1}
 RANK = {"A": 16, "B": 16, "C": 64, "probe": 16}
+PHASE2 = {"D": "DE", "E": "DE", "F": "FG", "G": "FG"}
+RANK.update(dict.fromkeys(PHASE2, 16))
+PENALTY.update(dict.fromkeys(PHASE2, 0.0))
+CONSISTENCY = 0.025
 LIMIT = 2048
 BUDGET = 4096
 TARGETS = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
@@ -138,7 +142,27 @@ def forward(model, rows, device, dtype):
         return model(input_ids=ids, attention_mask=mask).logits[:, 0].float()
 
 
-def update(model, group, penalty, optimizer, scaler, device, dtype):
+def prompt_losses(scores, rows, penalty, arm):
+    counts = [r["counts"] for r in rows]
+    if arm not in ("E", "G"):
+        return objective(scores, counts, penalty)
+    losses = []
+    for row, chunk in zip(rows, scores.split([sum(c) for c in counts]), strict=True):
+        good, bad = row["counts"]
+        if arm == "E" and good > 1:
+            # Equal target mass on each valid answer, zero on the rest.
+            loss = torch.logsumexp(chunk.float(), 0) - chunk[:good].float().mean()
+        else:
+            loss = objective(chunk, [(good, bad)], penalty)[0]
+        if arm == "G" and row["pool"] == "equivalent_math":
+            if (good, bad) != (2, 2):
+                raise ValueError("Expected two equivalent and two wrong answers")
+            loss = loss + CONSISTENCY * (chunk[0] - chunk[1]).square()
+        losses.append(loss)
+    return torch.stack(losses)
+
+
+def update(model, group, penalty, optimizer, scaler, device, dtype, arm="A"):
     """Accumulate a mean over prompts, including the short final optimizer batch."""
     model.train()
     for _ in range(8):
@@ -146,7 +170,7 @@ def update(model, group, penalty, optimizer, scaler, device, dtype):
         total = torch.zeros((), device=device)
         for rows in microbatches(group):
             scores = forward(model, rows, device, dtype)
-            loss = objective(scores, [r["counts"] for r in rows], penalty).sum() / len(group)
+            loss = prompt_losses(scores, rows, penalty, arm).sum() / len(group)
             scaler.scale(loss).backward()
             total += loss.detach()
         scaler.unscale_(optimizer)
@@ -240,7 +264,9 @@ def run(arm, destination, reference=None, seed=SEED):
     device = "cuda"
     dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
     pilot = ROOT / "data/pilot"
-    report = json.loads((pilot / "report.json").read_text())
+    data = ROOT / "data/phase2" if arm in PHASE2 else pilot
+    split = PHASE2.get(arm, "train")
+    report = json.loads((data / "report.json").read_text())
     if report["tokenizer_revision"] != ASSETS["1.7B"]["revision"]:
         raise ValueError("Wrong model revision")
     torch.manual_seed(seed)
@@ -262,7 +288,7 @@ def run(arm, destination, reference=None, seed=SEED):
         "epochs": 1,
         "base": ASSETS["1.7B"]["repo"],
         "revision": report["tokenizer_revision"],
-        "train_sha256": report["train"]["sha256"],
+        "train_sha256": report[split]["sha256"],
         "validation_sha256": report["validation"]["sha256"],
         "initial": initial_hash(model),
         "dtype": str(dtype),
@@ -271,6 +297,9 @@ def run(arm, destination, reference=None, seed=SEED):
         "transformers": transformers.__version__,
         "code": {name: digest(ROOT / name) for name in ("train_ab.py", "ranking.py", "smoke.py")},
     }
+    if arm in PHASE2:
+        config.update(rank=16, alpha=32, listwise=arm == "E",
+                      consistency=CONSISTENCY if arm == "G" else 0.0)
     if arm == "C":
         config.update(rank=RANK[arm], alpha=2 * RANK[arm])
         check_reference(config, json.loads(reference.read_text()))
@@ -283,7 +312,7 @@ def run(arm, destination, reference=None, seed=SEED):
         print(f"Already completed {arm}")
         return
     print(f"{arm} | {torch.cuda.get_device_name()} | {dtype} | {count:,} trainable")
-    train = tokenize(pilot / "train.jsonl", tokenizer, report["train"])
+    train = tokenize(data / f"{split}.jsonl", tokenizer, report[split])
     optimizer = torch.optim.AdamW(trainable(model).values(), lr=LR, weight_decay=0.01)
     scaler = torch.amp.GradScaler("cuda", enabled=dtype == torch.float16, init_scale=128)
     path = folder / "resume.pt"
@@ -318,7 +347,7 @@ def run(arm, destination, reference=None, seed=SEED):
         # Fix dropout per update so restarting or probing cannot shift the comparison.
         torch.manual_seed(seed + index)
         group = groups[index]
-        loss = update(model, group, config["penalty"], optimizer, scaler, device, dtype)
+        loss = update(model, group, config["penalty"], optimizer, scaler, device, dtype, arm)
         history.append(loss)
         tokens += sum(len(t) for row in group for t in row["ids"])
         done = index + 1
