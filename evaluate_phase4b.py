@@ -32,9 +32,11 @@ def validate(record, arm, report, info, seed=42):
         "code": report["code"],
         "revision": report["tokenizer_revision"],
     }
+    if arm in ("K", "L"):
+        expected["epochs"] = report[arm]["epochs"]
     if (
         not info["reload_verified"]
-        or info["updates"] != 579
+        or info["updates"] != {"K": 1119, "L": 1120}.get(arm, 579)
         or any(cfg[k] != v for k, v in expected.items())
     ):
         raise ValueError(f"{arm}: unexpected training run")
@@ -55,6 +57,8 @@ def evaluate(arm, seed=42):
         raise ValueError("No repeats for this arm")
     folder = ROOT / "runs" / arm if seed == 42 else ROOT / "runs" / str(seed) / arm
     data = ROOT / "data/phase-j" if arm == "J" else DATA
+    if arm in ("K", "L"):
+        data = ROOT / "data/scale"
     report = json.loads((data / "report.json").read_text())
     info = json.loads((folder / "metrics.json").read_text())
     for name in FILES[1:]:
@@ -80,6 +84,8 @@ def evaluate(arm, seed=42):
     }
     validate(record, arm, report, info, seed)
     name = f"phase4b-{arm}" if seed == 42 else f"repeat-{arm}-{seed}"
+    if arm in ("K", "L"):
+        name = f"scale-{arm}"
     temp = ROOT / f"{name}.zip.part"
     with ZipFile(temp, "w") as archive:
         for name in FILES:

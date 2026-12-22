@@ -25,7 +25,7 @@ LR = 5e-5
 PENALTY = {"A": 0.0, "B": 0.1, "C": 0.0, "probe": 0.1}
 RANK = {"A": 16, "B": 16, "C": 64, "probe": 16}
 PHASE2 = {"D": "DE", "E": "DE", "F": "FG", "G": "FG"}
-PHASE4B = ("H", "I", "J")
+PHASE4B = ("H", "I", "J", "K", "L")
 RANK.update(dict.fromkeys((*PHASE2, *PHASE4B), 16))
 PENALTY.update(dict.fromkeys((*PHASE2, *PHASE4B), 0.0))
 CONSISTENCY = 0.025
@@ -114,6 +114,11 @@ def batches(rows, seed=SEED):
         sorted(order[i : i + BATCH], key=lambda r: -r["length"])
         for i in range(0, len(order), BATCH)
     ]
+
+
+def training_batches(rows, seed, epochs):
+    """Reset the partial batch each epoch. Keep a single global update index for resume."""
+    return [group for epoch in range(epochs) for group in batches(rows, seed + epoch)]
 
 
 def microbatches(group, budget=BUDGET):
@@ -269,6 +274,8 @@ def run(arm, destination, reference=None, seed=SEED):
     split = PHASE2.get(arm, "train")
     if arm in PHASE4B:
         data, split = ROOT / ("data/phase-j" if arm == "J" else "data/phase4b"), arm
+    if arm in ("K", "L"):
+        data = ROOT / "data/scale"
     report = json.loads((data / "report.json").read_text())
     if report["tokenizer_revision"] != ASSETS["1.7B"]["revision"]:
         raise ValueError("Wrong model revision")
@@ -288,7 +295,7 @@ def run(arm, destination, reference=None, seed=SEED):
         "budget": BUDGET,
         "lr": LR,
         "limit": LIMIT,
-        "epochs": 1,
+        "epochs": 2 if arm == "L" else 1,
         "base": ASSETS["1.7B"]["repo"],
         "revision": report["tokenizer_revision"],
         "train_sha256": report[split]["sha256"],
@@ -343,8 +350,10 @@ def run(arm, destination, reference=None, seed=SEED):
         )
         return
 
-    groups = batches(train, seed)
+    groups = training_batches(train, seed, config["epochs"])
     step, history = restore(path, model, optimizer, scaler, config) if path.exists() else (0, [])
+    if len(history) != step or not 0 <= step <= len(groups):
+        raise ValueError("Invalid resume position")
     print(f"Starting {arm} at update {step}/{len(groups)}")
     started = time.monotonic()
     tokens = 0
@@ -363,7 +372,7 @@ def run(arm, destination, reference=None, seed=SEED):
                 f"peak {torch.cuda.max_memory_allocated() / 2**30:.2f} GiB",
                 flush=True,
             )
-        if should_save(done, len(groups)):
+        if should_save(done, len(groups)) or (arm == "L" and done == len(groups) // 2):
             checkpoint(path, model, optimizer, scaler, config, done, history)
             print(f"{arm} checkpoint saved at update {done}/{len(groups)}", flush=True)
     if initial_hash(model) == config["initial"]:

@@ -13,7 +13,7 @@ from train_ab import PENALTY, attach_adapter, initial_hash, trainable, update
 class TrainingTests(unittest.TestCase):
     def test_same_update_as_a(self):
         results = []
-        for arm in "AHIJ":
+        for arm in "AHIJKL":
             model = attach_adapter(toy_base(), arm)
             optimizer = torch.optim.AdamW(trainable(model).values(), lr=5e-5)
             scaler = torch.amp.GradScaler("cuda", enabled=False)
@@ -22,7 +22,7 @@ class TrainingTests(unittest.TestCase):
                 model, toy_rows(), PENALTY[arm], optimizer, scaler, "cpu", torch.float32, arm
             )
             results.append((loss, initial_hash(model)))
-        self.assertEqual(results, [results[0]] * 4)
+        self.assertEqual(results, [results[0]] * 6)
 
     def test_changed_match(self):
         h = {"source": "helpsteer3", "tokens": [10, 20], "prompt": "Explain the water cycle"}
