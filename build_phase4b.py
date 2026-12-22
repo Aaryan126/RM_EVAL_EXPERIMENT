@@ -100,16 +100,14 @@ def prepare():
     (DATA / "report.json").write_text(json.dumps(report, indent=2))
 
 
-def build():
-    prepare()
-    output = ROOT / "outputs/soc/phase4b.tar.gz"
+def package(files, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     temp = output.with_suffix(".part")
     with (
         gzip.GzipFile(str(temp), "wb", mtime=0) as gz,
         tarfile.open(fileobj=gz, mode="w") as archive,
     ):
-        for name in FILES:
+        for name in files:
             path = ROOT / name
             info = tarfile.TarInfo(name)
             info.size = path.stat().st_size
@@ -118,6 +116,11 @@ def build():
                 archive.addfile(info, f)
     temp.replace(output)
     print(output, digest(output))
+
+
+def build():
+    prepare()
+    package(FILES, ROOT / "outputs/soc/phase4b.tar.gz")
 
 
 if __name__ == "__main__":

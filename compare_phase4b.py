@@ -52,7 +52,7 @@ def human_results(labels, scores, gaps):
     return lines
 
 
-def compare(folder=RESULTS):
+def load_seed(folder, seed, arms):
     report = json.loads((DATA / "report.json").read_text())
     labels, baseline = load(folder, HUMAN)
     pairs = map(json.loads, (HUMAN / "pairs.jsonl").read_bytes().splitlines())
@@ -69,25 +69,32 @@ def compare(folder=RESULTS):
         r["prompt_id"]: (r["pool"], len(r["chosen"]), len(r["rejected"]))
         for r in map(json.loads, path.read_bytes().splitlines())
     }
-    human = {"A": baseline["42-A"]}
+    key = f"{seed}-A"
+    human = {"A": baseline[key]}
     with checked(folder / "ties-v1.zip") as archive:
-        control = json.loads(archive.read("42-A.json"))
+        control = json.loads(archive.read(f"{key}.json"))
     if (
-        control["run"] != "42-A"
+        control["run"] != key
         or control["suite"] != report["ties-v1"]
-        or control["adapter"] != manifest["adapters"]["42-A"]
+        or control["adapter"] != manifest["adapters"][key]
     ):
         raise ValueError("Wrong Ties control")
     guardrails = {}
-    for arm in "AHI":
-        name = "qwen17-ab" if arm == "A" else f"phase4b-{arm}"
+    for arm in arms:
+        if arm == "A":
+            name = "qwen17-ab" if seed == 42 else "ranks-43-44"
+        else:
+            name = f"phase4b-{arm}" if seed == 42 else f"repeat-{arm}-{seed}"
+        prefix = f"{seed}/" if seed != 42 and arm == "A" else ""
         train = report["pilot"] if arm == "A" else report[arm]["sha256"]
         hashes = {"train": train, "validation": report["validation"]["sha256"]}
         with checked(folder / f"{name}.zip") as archive:
-            cfg, metrics, files = read_arm(archive, arm, expected, hashes)
+            cfg, metrics, files = read_arm(archive, arm, expected, hashes, prefix)
             info = json.loads(files["metrics.json"])
             if arm == "A":
-                if any(info["files"][k] != v for k, v in control["adapter"].items()):
+                if cfg["seed"] != seed or any(
+                    info["files"][k] != v for k, v in control["adapter"].items()
+                ):
                     raise ValueError("Wrong pilot control")
                 original = cfg
                 tied = control["scores"]
@@ -97,7 +104,7 @@ def compare(folder=RESULTS):
                 ):
                     raise ValueError(f"{arm}: training settings differ from A")
                 data = json.loads(archive.read(f"{arm}/checks.json"))
-                validate(data, arm, report, info)
+                validate(data, arm, report, info, seed)
                 human[arm] = data["human-v1"]
                 tied = data["ties-v1"]
         guardrails[arm] = {
@@ -106,6 +113,11 @@ def compare(folder=RESULTS):
             "Price separation": 100 * metrics["ties"]["all_correct_above_wrong"],
             "Ties v1 composite": summarize(components(cases, tied))[0],
         }
+    return labels, human, gaps, guardrails
+
+
+def compare(folder=RESULTS):
+    labels, human, gaps, guardrails = load_seed(folder, 42, "AHI")
     lines = human_results(labels, human, gaps)
     lines += ["", "| Validation | A | H | I |", "| --- | ---: | ---: | ---: |"]
     for key in guardrails["A"]:

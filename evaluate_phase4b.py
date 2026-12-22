@@ -18,14 +18,14 @@ from train_ab import PHASE4B, tokenize
 DATA = ROOT / "data/phase4b"
 
 
-def validate(record, arm, report, info):
+def validate(record, arm, report, info, seed=42):
     cfg = info["config"]
     expected = {
         "arm": arm,
         "rank": 16,
         "alpha": 32,
         "penalty": 0,
-        "seed": 42,
+        "seed": seed,
         "train_sha256": report[arm]["sha256"],
         "validation_sha256": report["validation"]["sha256"],
         "dtype": "torch.bfloat16",
@@ -50,8 +50,10 @@ def validate(record, arm, report, info):
             raise ValueError(f"{arm}: invalid {name} scores")
 
 
-def evaluate(arm):
-    folder = ROOT / "runs" / arm
+def evaluate(arm, seed=42):
+    if seed != 42 and arm != "I":
+        raise ValueError("Only I has repeat runs")
+    folder = ROOT / "runs" / arm if seed == 42 else ROOT / "runs" / str(seed) / arm
     report = json.loads((DATA / "report.json").read_text())
     info = json.loads((folder / "metrics.json").read_text())
     for name in FILES[1:]:
@@ -75,8 +77,9 @@ def evaluate(arm):
             model, ties.encode(ties.read_suite(), tokenizer), "cuda", torch.bfloat16
         ).tolist(),
     }
-    validate(record, arm, report, info)
-    temp = ROOT / f"phase4b-{arm}.zip.part"
+    validate(record, arm, report, info, seed)
+    name = f"phase4b-{arm}" if seed == 42 else f"repeat-I-{seed}"
+    temp = ROOT / f"{name}.zip.part"
     with ZipFile(temp, "w") as archive:
         for name in FILES:
             archive.write(folder / name, f"{arm}/{name}")
@@ -87,4 +90,6 @@ def evaluate(arm):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arm", choices=PHASE4B)
-    evaluate(parser.parse_args().arm)
+    parser.add_argument("--seed", type=int, choices=(42, 43, 44), default=42)
+    args = parser.parse_args()
+    evaluate(args.arm, args.seed)
