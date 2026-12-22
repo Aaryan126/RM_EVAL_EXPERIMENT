@@ -51,10 +51,11 @@ def validate(record, arm, report, info, seed=42):
 
 
 def evaluate(arm, seed=42):
-    if seed != 42 and arm != "I":
-        raise ValueError("Only I has repeat runs")
+    if seed != 42 and arm not in ("I", "J"):
+        raise ValueError("No repeats for this arm")
     folder = ROOT / "runs" / arm if seed == 42 else ROOT / "runs" / str(seed) / arm
-    report = json.loads((DATA / "report.json").read_text())
+    data = ROOT / "data/phase-j" if arm == "J" else DATA
+    report = json.loads((data / "report.json").read_text())
     info = json.loads((folder / "metrics.json").read_text())
     for name in FILES[1:]:
         if digest(folder / name) != info["files"][name]:
@@ -78,7 +79,7 @@ def evaluate(arm, seed=42):
         ).tolist(),
     }
     validate(record, arm, report, info, seed)
-    name = f"phase4b-{arm}" if seed == 42 else f"repeat-I-{seed}"
+    name = f"phase4b-{arm}" if seed == 42 else f"repeat-{arm}-{seed}"
     temp = ROOT / f"{name}.zip.part"
     with ZipFile(temp, "w") as archive:
         for name in FILES:

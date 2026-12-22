@@ -81,12 +81,20 @@ def load_seed(folder, seed, arms):
         raise ValueError("Wrong Ties control")
     guardrails = {}
     for arm in arms:
+        if arm == "J":
+            j_report = json.loads((ROOT / "data/phase-j/report.json").read_text())
+            for key in ("validation", "pilot", "I", "human-v1", "ties-v1", "tokenizer_revision"):
+                if j_report[key] != report[key]:
+                    raise ValueError(f"J differs from I on {key}")
+            if digest(ROOT / "data/phase-j/J.jsonl") != j_report["J"]["sha256"]:
+                raise ValueError("Changed J split")
+        active = j_report if arm == "J" else report
         if arm == "A":
             name = "qwen17-ab" if seed == 42 else "ranks-43-44"
         else:
             name = f"phase4b-{arm}" if seed == 42 else f"repeat-{arm}-{seed}"
         prefix = f"{seed}/" if seed != 42 and arm == "A" else ""
-        train = report["pilot"] if arm == "A" else report[arm]["sha256"]
+        train = report["pilot"] if arm == "A" else active[arm]["sha256"]
         hashes = {"train": train, "validation": report["validation"]["sha256"]}
         with checked(folder / f"{name}.zip") as archive:
             cfg, metrics, files = read_arm(archive, arm, expected, hashes, prefix)
@@ -104,7 +112,7 @@ def load_seed(folder, seed, arms):
                 ):
                     raise ValueError(f"{arm}: training settings differ from A")
                 data = json.loads(archive.read(f"{arm}/checks.json"))
-                validate(data, arm, report, info, seed)
+                validate(data, arm, active, info, seed)
                 human[arm] = data["human-v1"]
                 tied = data["ties-v1"]
         guardrails[arm] = {
@@ -113,6 +121,15 @@ def load_seed(folder, seed, arms):
             "Price separation": 100 * metrics["ties"]["all_correct_above_wrong"],
             "Ties v1 composite": summarize(components(cases, tied))[0],
         }
+        if "J" in arms:
+            prices = [
+                r
+                for r in map(json.loads, files["scores.jsonl"].splitlines())
+                if r["pool"] == "ties"
+            ]
+            guardrails[arm]["Affordable on top"] = 100 * np.mean(
+                [max(r["chosen"]) > max(r["rejected"]) for r in prices]
+            )
     return labels, human, gaps, guardrails
 
 

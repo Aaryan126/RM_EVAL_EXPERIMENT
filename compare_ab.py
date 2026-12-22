@@ -31,9 +31,9 @@ def read_arm(archive, arm, expected, hashes, prefix=""):
     report = json.loads(files["metrics.json"])
     config = report["config"].copy()
     penalty = 0.1 if arm == "B" else 0.0
-    if arm not in tuple("ABCDEFGHI") or config.pop("arm") != arm or config.pop("penalty") != penalty:
+    if arm not in tuple("ABCDEFGHIJ") or config.pop("arm") != arm or config.pop("penalty") != penalty:
         raise ValueError(f"{arm}: wrong arm or loss")
-    updates = 579 if arm in ("H", "I") else 560
+    updates = 579 if arm in ("H", "I", "J") else 560
     if not report["reload_verified"] or report["updates"] != updates:
         raise ValueError(f"{arm}: training or reload check incomplete")
     for name in FILES[1:]:

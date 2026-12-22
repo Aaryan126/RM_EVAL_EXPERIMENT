@@ -25,7 +25,7 @@ LR = 5e-5
 PENALTY = {"A": 0.0, "B": 0.1, "C": 0.0, "probe": 0.1}
 RANK = {"A": 16, "B": 16, "C": 64, "probe": 16}
 PHASE2 = {"D": "DE", "E": "DE", "F": "FG", "G": "FG"}
-PHASE4B = ("H", "I")
+PHASE4B = ("H", "I", "J")
 RANK.update(dict.fromkeys((*PHASE2, *PHASE4B), 16))
 PENALTY.update(dict.fromkeys((*PHASE2, *PHASE4B), 0.0))
 CONSISTENCY = 0.025
@@ -268,7 +268,7 @@ def run(arm, destination, reference=None, seed=SEED):
     data = ROOT / "data/phase2" if arm in PHASE2 else pilot
     split = PHASE2.get(arm, "train")
     if arm in PHASE4B:
-        data, split = ROOT / "data/phase4b", arm
+        data, split = ROOT / ("data/phase-j" if arm == "J" else "data/phase4b"), arm
     report = json.loads((data / "report.json").read_text())
     if report["tokenizer_revision"] != ASSETS["1.7B"]["revision"]:
         raise ValueError("Wrong model revision")
