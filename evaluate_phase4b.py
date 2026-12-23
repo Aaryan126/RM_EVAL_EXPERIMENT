@@ -53,7 +53,7 @@ def validate(record, arm, report, info, seed=42):
 
 
 def evaluate(arm, seed=42):
-    if seed != 42 and arm not in ("I", "J"):
+    if seed != 42 and arm not in ("I", "J", "K", "L"):
         raise ValueError("No repeats for this arm")
     folder = ROOT / "runs" / arm if seed == 42 else ROOT / "runs" / str(seed) / arm
     data = ROOT / "data/phase-j" if arm == "J" else DATA
@@ -84,7 +84,7 @@ def evaluate(arm, seed=42):
     }
     validate(record, arm, report, info, seed)
     name = f"phase4b-{arm}" if seed == 42 else f"repeat-{arm}-{seed}"
-    if arm in ("K", "L"):
+    if seed == 42 and arm in ("K", "L"):
         name = f"scale-{arm}"
     temp = ROOT / f"{name}.zip.part"
     with ZipFile(temp, "w") as archive:

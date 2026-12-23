@@ -98,7 +98,7 @@ def load_seed(folder, seed, arms):
                 raise ValueError("L must reuse the original pilot")
         if arm == "A":
             name = "qwen17-ab" if seed == 42 else "ranks-43-44"
-        elif arm in ("K", "L"):
+        elif seed == 42 and arm in ("K", "L"):
             name = f"scale-{arm}"
         else:
             name = f"phase4b-{arm}" if seed == 42 else f"repeat-{arm}-{seed}"
