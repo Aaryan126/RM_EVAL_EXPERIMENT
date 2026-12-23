@@ -22,8 +22,8 @@ def build():
             with archive.extractfile(name) as stream:
                 if hashlib.file_digest(stream, "sha256").hexdigest() != digest(ROOT / name):
                     raise ValueError(f"Changed since seed 42: {name}")
-    files = [name for name in UPLOAD if name != "soc/scale.sbatch"]
-    package([*files, "soc/repeat_scale.sbatch"], folder / "scale-repeats.tar.gz")
+    files = [name for name in UPLOAD if name not in ("soc/scale.sbatch", "data/scale/L.jsonl")]
+    package([*files, "soc/repeat_scale.sbatch"], folder / "repeat-k.tar.gz")
 
 
 if __name__ == "__main__":

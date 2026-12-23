@@ -1,11 +1,16 @@
-"""Compare the two scaling recipes and A on matched seeds and prompts."""
+"""Compare K and A on matched seeds and prompts."""
+
+import json
+from zipfile import ZipFile
 
 import numpy as np
 
 from compare_human import SEEDS, interval
 from compare_phase4b import RESULTS, load_seed
+from prepare import ROOT
+from review_scale import position_checks
 
-ARMS = "AKL"
+ARMS = "AK"
 
 
 def report(labels, gaps, scores, checks):
@@ -16,13 +21,13 @@ def report(labels, gaps, scores, checks):
     lines = [
         "# Data scaling across three seeds",
         "",
-        "Each seed shows A / K / L. The primary comparison is K minus L on all human pairs.",
+        "Each seed shows A / K. The primary comparison is K minus A on all human pairs.",
         "Equal scores count as misses. Differences are in percentage points.",
         "95% intervals use 10,000 paired prompt draws within winner direction.",
         "Training seeds stay fixed. Secondary measures are exploratory.",
         "",
-        "| Human pairs | N | 42 | 43 | 44 | Mean A | Mean K | Mean L | K − L (95%) | K − A (95%) |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Human pairs | N | 42 | 43 | 44 | Mean A | Mean K | K − A (95%) | 43–44 only (95%) |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     rng = np.random.default_rng(42)
     for name, mask in {
@@ -33,20 +38,21 @@ def report(labels, gaps, scores, checks):
     }.items():
         values = wins[:, :, mask]
         cells = summary(values.mean(axis=2))
-        for index in (2, 0):
-            delta = (values[:, 1] - values[:, index]).mean(axis=0)
-            lo, hi = interval(delta, direction[mask], rng)
-            cells.append(f"{delta.mean():+.2f} [{lo:+.2f}, {hi:+.2f}]")
+        delta = values[:, 1] - values[:, 0]
+        for subset in (delta, delta[1:]):
+            paired = subset.mean(axis=0)
+            lo, hi = interval(paired, direction[mask], rng)
+            cells.append(f"{paired.mean():+.2f} [{lo:+.2f}, {hi:+.2f}]")
         lines.append(f"| {name} | {mask.sum()} | " + " | ".join(cells) + " |")
     lines += [
         "",
-        "| Validation | 42 | 43 | 44 | Mean A | Mean K | Mean L | K − L | K − A |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Validation | 42 | 43 | 44 | Mean A | Mean K | K − A |",
+        "| --- | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for name in checks[42]["A"]:
         values = np.array([[checks[s][arm][name] for arm in ARMS] for s in SEEDS])
-        a, k, l_control = values.mean(axis=0)
-        cells = summary(values) + [f"{k - l_control:+.2f}", f"{k - a:+.2f}"]
+        a, k = values.mean(axis=0)
+        cells = summary(values) + [f"{k - a:+.2f}"]
         lines.append(f"| {name} | " + " | ".join(cells) + " |")
     return "\n".join(lines) + "\n"
 
@@ -58,10 +64,24 @@ def summary(values):
 
 def compare(folder=RESULTS):
     scores, checks = {}, {}
+    with (ROOT / "data/pilot/validation.jsonl").open() as stream:
+        prices = [r for r in map(json.loads, stream) if r["subset"] == "prices"]
     for seed in SEEDS:
         labels, scores[seed], gaps, checks[seed] = load_seed(folder, seed, ARMS)
+        # load_seed has already verified these archives against the frozen validation set.
+        for arm in ARMS:
+            if arm == "A":
+                name = "qwen17-ab" if seed == 42 else "ranks-43-44"
+            else:
+                name = "scale-K" if seed == 42 else f"repeat-K-{seed}"
+            prefix = f"{seed}/" if seed != 42 and arm == "A" else ""
+            with ZipFile(folder / f"{name}.zip") as archive:
+                lines = archive.read(f"{prefix}{arm}/scores.jsonl").splitlines()
+            checks[seed][arm].update(
+                position_checks(prices, {r["id"]: r for r in map(json.loads, lines)})
+            )
     text = report(labels, gaps, scores, checks)
-    (folder / "scale-repeats.md").write_text(text)
+    (folder / "repeat-K.md").write_text(text)
     print(text)
 
 
