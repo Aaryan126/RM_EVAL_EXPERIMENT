@@ -18,6 +18,7 @@ outputs/
 
 # Local project notes, data and generated files
 *.md
+!/README.md
 *.csv
 *.jsonl
 *.jsonl.gz
